@@ -25,7 +25,8 @@ apps/<id>/*.svg|webp  its logo and screenshots
    footprint, plus tests specific to some apps, such as SABnzbd's init
    hooks.
 4. Push. Fogs fetch the catalog every six hours, or straight away from
-   Settings › App store › Fetch now.
+   **Fetch now** in the app store's settings (the cog on the store's
+   search row; on older fogs, Settings › Preferences › App store).
 
 Each release of fog also embeds a copy of this catalog as committed
 (`scripts/catalog-seed.sh` in fog), which a fog reads until its first fetch.
