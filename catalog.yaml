@@ -32,5 +32,6 @@ order:
   - homepage
   - gotenberg
   - n8n
+  - dify
   - gitea
   - vscode

@@ -1,0 +1,297 @@
+id: dify
+title: Dify
+description: Build LLM apps visually — chatbots, agents, workflows, and knowledge bases over your own documents.
+category: Utilities
+icon: '🧩'
+spec:
+  source:
+    type: image
+    image: docker.io/library/nginx:1.29-alpine
+  # The app's own container is the front door Dify's compose file calls
+  # nginx: it routes the console, API, plugin hooks and web app to the
+  # sidecars that serve them. Every Dify setting lives on those sidecars;
+  # the values they share (the public URL, the generated keys) are set
+  # here once and read by each as ${NAME}.
+  env:
+    DIFY_URL: https://{{fqdn}}
+  secrets:
+    - DB_PASSWORD
+    - REDIS_PASSWORD
+    - SECRET_KEY
+    - PLUGIN_DAEMON_KEY
+    - PLUGIN_DIFY_INNER_API_KEY
+    - SANDBOX_API_KEY
+    - INIT_PASSWORD
+  files:
+    - name: dify.conf
+      mount: /etc/nginx/conf.d/default.conf
+      content: |
+        # Fog's proxy terminates TLS and says so in X-Forwarded-Proto;
+        # Dify builds its links from what reaches it, so pass that on.
+        map $http_x_forwarded_proto $dify_proto {
+          default $http_x_forwarded_proto;
+          ""      $scheme;
+        }
+
+        server {
+          listen 80;
+          resolver 127.0.0.11 valid=30s ipv6=off;
+
+          # Knowledge-base uploads: Dify's own default.
+          client_max_body_size 100m;
+
+          proxy_http_version 1.1;
+          proxy_set_header Host $host;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $dify_proto;
+          proxy_set_header Connection "";
+          # Answers stream token by token.
+          proxy_buffering off;
+          proxy_read_timeout 3600s;
+          proxy_send_timeout 3600s;
+
+          # Resolved per request, so a sidecar that restarts with a new
+          # address is found again without restarting this one.
+          set $api api:5001;
+          set $web web:3000;
+          set $plugins plugin-daemon:5002;
+
+          location = /health { proxy_pass http://$api/health; }
+          location /console/api { proxy_pass http://$api; }
+          location /api { proxy_pass http://$api; }
+          location /v1 { proxy_pass http://$api; }
+          location /openapi { proxy_pass http://$api; }
+          location /files { proxy_pass http://$api; }
+          location /mcp { proxy_pass http://$api; }
+          location /triggers { proxy_pass http://$api; }
+          location /callbacks/human-input/v2/im/ { proxy_pass http://$api; }
+          location /e/ {
+            proxy_set_header Dify-Hook-Url $dify_proto://$host$request_uri;
+            proxy_pass http://$plugins;
+          }
+          location / { proxy_pass http://$web; }
+        }
+  routes:
+    - port: 80
+      noBuffer: true
+  health:
+    path: /health
+  aux:
+    - name: api
+      image: docker.io/langgenius/dify-api:1.20.0
+      env: &api-env
+        MODE: api
+        MIGRATION_ENABLED: 'true'
+        DEPLOY_ENV: PRODUCTION
+        SECRET_KEY: ${SECRET_KEY}
+        INIT_PASSWORD: ${INIT_PASSWORD}
+        CONSOLE_API_URL: ${DIFY_URL}
+        CONSOLE_WEB_URL: ${DIFY_URL}
+        SERVICE_API_URL: ${DIFY_URL}
+        APP_API_URL: ${DIFY_URL}
+        APP_WEB_URL: ${DIFY_URL}
+        FILES_URL: ${DIFY_URL}
+        TRIGGER_URL: ${DIFY_URL}
+        ENDPOINT_URL_TEMPLATE: ${DIFY_URL}/e/{hook_id}
+        INTERNAL_FILES_URL: http://api:5001
+        RESPECT_XFORWARD_HEADERS_ENABLED: 'true'
+        SERVER_WORKER_AMOUNT: '1'
+        SERVER_WORKER_CLASS: gevent
+        GUNICORN_TIMEOUT: '360'
+        CELERY_WORKER_AMOUNT: '4'
+        DB_TYPE: postgresql
+        DB_HOST: db
+        DB_PORT: '5432'
+        DB_USERNAME: postgres
+        DB_PASSWORD: ${DB_PASSWORD}
+        DB_DATABASE: dify
+        REDIS_HOST: redis
+        REDIS_PORT: '6379'
+        REDIS_PASSWORD: ${REDIS_PASSWORD}
+        REDIS_DB: '0'
+        CELERY_BROKER_URL: redis://:${REDIS_PASSWORD}@redis:6379/1
+        VECTOR_STORE: pgvector
+        PGVECTOR_HOST: db
+        PGVECTOR_PORT: '5432'
+        PGVECTOR_USER: postgres
+        PGVECTOR_PASSWORD: ${DB_PASSWORD}
+        PGVECTOR_DATABASE: dify
+        STORAGE_TYPE: opendal
+        OPENDAL_SCHEME: fs
+        OPENDAL_FS_ROOT: storage
+        CODE_EXECUTION_ENDPOINT: http://sandbox:8194
+        CODE_EXECUTION_API_KEY: ${SANDBOX_API_KEY}
+        PLUGIN_DAEMON_URL: http://plugin-daemon:5002
+        PLUGIN_DAEMON_KEY: ${PLUGIN_DAEMON_KEY}
+        INNER_API_KEY_FOR_PLUGIN: ${PLUGIN_DIFY_INNER_API_KEY}
+        MARKETPLACE_ENABLED: 'true'
+        ENABLE_COLLABORATION_MODE: 'false'
+      volumes:
+        - name: storage
+          mount: /app/api/storage
+          owner: 1001:1001
+    - name: worker
+      image: docker.io/langgenius/dify-api:1.20.0
+      env:
+        <<: *api-env
+        MODE: worker
+        MIGRATION_ENABLED: 'false'
+      mounts:
+        - volume: storage
+          mount: /app/api/storage
+    - name: beat
+      image: docker.io/langgenius/dify-api:1.20.0
+      env:
+        <<: *api-env
+        MODE: beat
+        MIGRATION_ENABLED: 'false'
+    - name: web
+      image: docker.io/langgenius/dify-web:1.20.0
+      env:
+        CONSOLE_API_URL: ${DIFY_URL}
+        APP_API_URL: ${DIFY_URL}
+        SERVER_CONSOLE_API_URL: http://api:5001
+        MARKETPLACE_API_URL: https://marketplace.dify.ai
+        MARKETPLACE_URL: https://marketplace.dify.ai
+        NEXT_PUBLIC_ENABLE_AGENT_V2: 'false'
+        NEXT_TELEMETRY_DISABLED: '1'
+    - name: plugin-daemon
+      image: docker.io/langgenius/dify-plugin-daemon:0.6.15-local
+      env:
+        SERVER_PORT: '5002'
+        SERVER_KEY: ${PLUGIN_DAEMON_KEY}
+        DIFY_INNER_API_URL: http://api:5001
+        DIFY_INNER_API_KEY: ${PLUGIN_DIFY_INNER_API_KEY}
+        DB_TYPE: postgresql
+        DB_HOST: db
+        DB_PORT: '5432'
+        DB_USERNAME: postgres
+        DB_PASSWORD: ${DB_PASSWORD}
+        DB_DATABASE: dify_plugin
+        DB_SSL_MODE: disable
+        REDIS_HOST: redis
+        REDIS_PORT: '6379'
+        REDIS_PASSWORD: ${REDIS_PASSWORD}
+        PLUGIN_STORAGE_TYPE: local
+        PLUGIN_STORAGE_LOCAL_ROOT: /app/storage
+        PLUGIN_WORKING_PATH: /app/storage/cwd
+        PLUGIN_INSTALLED_PATH: plugin
+        PLUGIN_PACKAGE_CACHE_PATH: plugin_packages
+        PLUGIN_MEDIA_CACHE_PATH: assets
+        PLUGIN_REMOTE_INSTALLING_HOST: 0.0.0.0
+        PLUGIN_REMOTE_INSTALLING_PORT: '5003'
+        FORCE_VERIFYING_SIGNATURE: 'true'
+        PYTHON_ENV_INIT_TIMEOUT: '120'
+        # Left on, the daemon times a few public package mirrors and may
+        # install every plugin's Python packages from one abroad; PyPI it is.
+        PIP_MIRROR_AUTO_DETECT: 'false'
+        PLUGIN_MAX_EXECUTION_TIMEOUT: '600'
+        MAX_PLUGIN_PACKAGE_SIZE: '52428800'
+      volumes:
+        - name: plugins
+          mount: /app/storage
+          owner: 1001:1001
+    - name: sandbox
+      image: docker.io/langgenius/dify-sandbox:0.2.15
+      env:
+        API_KEY: ${SANDBOX_API_KEY}
+        GIN_MODE: release
+        WORKER_TIMEOUT: '15'
+        ENABLE_NETWORK: 'true'
+    - name: db
+      image: docker.io/pgvector/pgvector:pg16-trixie
+      env:
+        POSTGRES_USER: postgres
+        POSTGRES_PASSWORD: ${DB_PASSWORD}
+        POSTGRES_DB: dify
+        PGDATA: /var/lib/postgresql/data/pgdata
+      volumes:
+        - name: pgdata
+          mount: /var/lib/postgresql/data
+    - name: redis
+      image: docker.io/library/redis:6-alpine
+      env:
+        REDIS_PASSWORD: ${REDIS_PASSWORD}
+      command:
+        - sh
+        - -c
+        - exec docker-entrypoint.sh redis-server --requirepass "$REDIS_PASSWORD"
+      volumes:
+        - name: redisdata
+          mount: /data
+  deployStrategy: restart
+  backup:
+    enabled: true
+  notes: 'First visit: Dify asks you to create the admin account at /install. Do it right away, since whoever gets there first owns the instance, or set INIT_PASSWORD (at most 30 characters) in Config → Secrets first and Dify will ask for it before setup. Then add a model provider in Settings → Model Provider: for the household''s own models, install the OpenAI-API-compatible provider and point it at think''s house endpoint by its address on your network (Dify''s containers sit on a private network and can''t reach other apps by name). Uploaded documents, the knowledge-base index (Postgres with pgvector) and installed plugins are all in this app''s backups. Not set up here: Dify''s SSRF proxy, so HTTP and code nodes can reach your network directly; the Agent v2 sandbox; and live co-editing on the canvas.'
+options:
+  - key: DB_PASSWORD
+    label: DB_PASSWORD
+    hint: Dify's private Postgres password.
+    target: secret:DB_PASSWORD
+    required: true
+    generate: alnum32
+  - key: REDIS_PASSWORD
+    label: REDIS_PASSWORD
+    hint: Dify's private Redis password.
+    target: secret:REDIS_PASSWORD
+    required: true
+    generate: alnum32
+  - key: SECRET_KEY
+    label: SECRET_KEY
+    hint: Signs sessions and encrypts stored provider keys; never change it after setup.
+    target: secret:SECRET_KEY
+    required: true
+    generate: hex64
+  - key: PLUGIN_DAEMON_KEY
+    label: PLUGIN_DAEMON_KEY
+    hint: What the API and the plugin daemon say to each other.
+    target: secret:PLUGIN_DAEMON_KEY
+    required: true
+    generate: alnum32
+  - key: PLUGIN_DIFY_INNER_API_KEY
+    label: PLUGIN_DIFY_INNER_API_KEY
+    hint: What plugins say when they call back into the API.
+    target: secret:PLUGIN_DIFY_INNER_API_KEY
+    required: true
+    generate: alnum32
+  - key: SANDBOX_API_KEY
+    label: SANDBOX_API_KEY
+    hint: What the API says to the code sandbox.
+    target: secret:SANDBOX_API_KEY
+    required: true
+    generate: alnum32
+  - key: INIT_PASSWORD
+    label: Setup password
+    hint: Optional, at most 30 characters. Dify asks for it before anyone can create the admin account.
+    target: secret:INIT_PASSWORD
+    required: false
+    advanced: true
+requires:
+  fog: v0.15.3
+projectUrl: https://github.com/langgenius/dify
+about: |-
+  Dify is a workshop for building things with language models. On a visual canvas you wire a model to prompts, tools, branches, loops and code into a chatbot, an agent, or a workflow that runs on a schedule or a webhook, then publish it as a web app, an API, or an MCP server another assistant can call.
+
+  Its knowledge bases turn documents you upload into something a model can answer from: Dify splits them, embeds them into Postgres, and searches by meaning, by keyword, or both. Point it at the household's own models through think, or at any hosted provider you have a key for.
+highlights:
+  - A visual canvas for chatflows and workflows, with LLM, agent, code, HTTP, loop and branch nodes
+  - Knowledge bases over your documents, with vector, full-text and hybrid search
+  - Publish any app as a web app, an API, or an MCP server
+  - Local models through any OpenAI-compatible endpoint, or hosted providers by key
+  - Plugins from the Dify Marketplace for tools, model providers and data sources
+  - Logs, annotations and usage for every app you build
+screenshots:
+  - src: shot-1.webp
+    alt: A research workflow on Dify's canvas, with a loop, an agent node and its tools
+logo: logo.svg
+developer: LangGenius
+license: Dify Open Source License (Apache 2.0 with conditions)
+website: https://dify.ai
+docs: https://docs.dify.ai
+footprint:
+  memory: 2362232012
+  memoryPeak: 4294967296
+  cpu: moderate
+  cpuWhen: indexing documents and running workflows
+  disk: 9663676416
+  diskGrows: with the documents you upload and the plugins you install
