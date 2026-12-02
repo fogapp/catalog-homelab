@@ -33,5 +33,6 @@ order:
   - gotenberg
   - n8n
   - dify
+  - paperclip
   - gitea
   - vscode

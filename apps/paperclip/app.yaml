@@ -1,0 +1,106 @@
+id: paperclip
+title: Paperclip
+description: Run a team of AI agents like a company — org chart, tasks, budgets, and approvals in one dashboard.
+category: Utilities
+icon: '📎'
+spec:
+  source:
+    type: image
+    image: ghcr.io/paperclipai/paperclip:latest
+  env:
+    PAPERCLIP_DEPLOYMENT_EXPOSURE: private
+    PAPERCLIP_DEPLOYMENT_MODE: authenticated
+    PAPERCLIP_PUBLIC_URL: https://{{fqdn}}
+    PAPERCLIP_TELEMETRY_DISABLED: "1"
+  secrets:
+    - BETTER_AUTH_SECRET
+    - PAPERCLIP_TOOL_ACTION_SIGNING_SECRET
+    - ANTHROPIC_API_KEY
+    - OPENAI_API_KEY
+  volumes:
+    - name: data
+      mount: /paperclip
+      owner: 1000:1000
+  routes:
+    - port: 3100
+      noBuffer: true
+  # Paperclip answers only to the hostname in PAPERCLIP_PUBLIC_URL, so
+  # Fog's probe, which asks by container address, is told 403. Fog counts
+  # anything under 500 as up, which makes this a check that the server is
+  # listening rather than one that reads the answer.
+  health:
+    path: /api/liveness
+  # Paperclip takes its database as one DATABASE_URL, and Fog hands over
+  # the parts, so the URL is put together here and the image's own start
+  # command follows. The image's entrypoint still runs first and drops to
+  # the node user.
+  command:
+    - sh
+    - -c
+    - export DATABASE_URL="postgres://$DB_USER:$DB_PASSWORD@$DB_HOST:$DB_PORT/$DB_NAME"; exec node server/dist-runtime/index.mjs
+  deployStrategy: restart
+  needs:
+    postgres:
+      databases:
+        - paperclip
+      extensions:
+        - pg_trgm
+        - fuzzystrmatch
+      inject:
+        DB_HOST: host
+        DB_NAME: dbname
+        DB_PASSWORD: password
+        DB_PORT: port
+        DB_USER: user
+  backup:
+    enabled: true
+  notes: 'First visit: create an account, then choose “Claim this instance” on the setup screen — do it right away, since whoever gets there first is the admin. Reach it over HTTPS at the hostname Fog serves it on: Paperclip answers only to that hostname, and its session cookie is secure-only. Agents need a model to think with: give an Anthropic or OpenAI key at install or later in Config → Secrets, or connect a provider from inside Paperclip. The agents'' command-line tools (Claude Code, Codex, Gemini CLI and others) are in the image and run inside this app''s container, so their work happens in the data volume, not on the rest of the server. The database lives in Fog''s Postgres; uploads, agent workspaces, and the key that encrypts stored secrets live in the data volume; both are in the app''s backups. Never change BETTER_AUTH_SECRET after setup — it signs everyone out — and change PAPERCLIP_TOOL_ACTION_SIGNING_SECRET only when no approvals are pending. Usage telemetry is turned off.'
+options:
+  - key: anthropic_api_key
+    label: Anthropic API key
+    hint: Optional. Lets agents run on Claude; you can also connect a provider inside Paperclip later.
+    target: secret:ANTHROPIC_API_KEY
+    required: false
+  - key: openai_api_key
+    label: OpenAI API key
+    hint: Optional. Lets agents run on Codex and OpenAI models.
+    target: secret:OPENAI_API_KEY
+    required: false
+  - key: BETTER_AUTH_SECRET
+    label: BETTER_AUTH_SECRET
+    hint: Signs sign-in sessions; changing it signs everyone out.
+    target: secret:BETTER_AUTH_SECRET
+    required: true
+    generate: hex64
+  - key: PAPERCLIP_TOOL_ACTION_SIGNING_SECRET
+    label: PAPERCLIP_TOOL_ACTION_SIGNING_SECRET
+    hint: Signs approval-gated tool actions; change it only when no approvals are pending.
+    target: secret:PAPERCLIP_TOOL_ACTION_SIGNING_SECRET
+    required: true
+    generate: hex64
+projectUrl: https://github.com/paperclipai/paperclip
+about: |-
+  Paperclip is a control room for AI agents that work together. You state a goal, hire agents into roles — a CEO, engineers, designers, marketers, each on whichever model and harness you choose — and they break the goal into tasks, hand work to one another, and report back. It looks like a task manager, and you use it like one: read what was done, approve or send back, and step in when you want to.
+
+  Underneath is what keeps a group of agents from running away with themselves: an org chart that says who reports to whom and who may do what, budgets that cap what each agent spends, approval gates on the actions you want a say in, and a full history of every run. Agents wake on a heartbeat, so work goes on while you are away.
+
+  The agents run inside the app, with Claude Code, Codex, Gemini CLI and others already installed; anything that can take a heartbeat over HTTP can be hired too.
+highlights:
+  - A task manager for agents, with approvals and review gates on their work
+  - An org chart of humans and agents, with roles, permissions, and delegation
+  - Budgets and cost tracking per agent, so spending stops where you set it
+  - Claude Code, Codex, Gemini CLI, OpenCode and more, chosen per agent
+  - Routines and heartbeats that keep work going around the clock
+  - Every run, decision, and tool call kept in an auditable history
+logo: tile.svg
+developer: Paperclip Labs
+license: MIT
+website: https://paperclip.ing
+docs: https://docs.paperclip.ing
+footprint:
+  memory: 734003200
+  memoryPeak: 2147483648
+  cpu: moderate
+  cpuWhen: agents are working
+  disk: 3221225472
+  diskGrows: with agent workspaces and run history
