@@ -19,7 +19,7 @@ spec:
     - OPENAI_API_KEY
   volumes:
     - name: data
-      mount: /paperclip
+      mount: /data
       owner: 1000:1000
   routes:
     - port: 3100
@@ -30,14 +30,25 @@ spec:
   # listening rather than one that reads the answer.
   health:
     path: /api/liveness
-  # Paperclip takes its database as one DATABASE_URL, and Fog hands over
-  # the parts, so the URL is put together here and the image's own start
-  # command follows. The image's entrypoint still runs first and drops to
-  # the node user.
+  # Two things the image can't be told through its environment. Paperclip
+  # takes its database as one DATABASE_URL, and Fog hands over the parts.
+  # And the image's entrypoint re-owns Paperclip's home before it drops
+  # from root to the node user, and stops if it can't: a Drive kept on a
+  # share with fixed ownership refuses that. So the volume is mounted
+  # beside the home the image expects, the entrypoint passes over its own
+  # empty /paperclip, and the home is pointed at the volume here, where
+  # this already runs as node (uid 1000).
   command:
     - sh
     - -c
-    - export DATABASE_URL="postgres://$DB_USER:$DB_PASSWORD@$DB_HOST:$DB_PORT/$DB_NAME"; exec node server/dist-runtime/index.mjs
+    - |-
+      if ! [ -w /data ]; then
+        echo "paperclip: the data folder is not writable by uid $(id -u); give that user write access to it" >&2
+        exit 1
+      fi
+      export HOME=/data PAPERCLIP_HOME=/data PAPERCLIP_CONFIG=/data/instances/default/config.json
+      export DATABASE_URL="postgres://$DB_USER:$DB_PASSWORD@$DB_HOST:$DB_PORT/$DB_NAME"
+      exec node server/dist-runtime/index.mjs
   deployStrategy: restart
   needs:
     postgres:
