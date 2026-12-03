@@ -12,6 +12,9 @@ spec:
     PAPERCLIP_DEPLOYMENT_MODE: authenticated
     PAPERCLIP_PUBLIC_URL: https://{{fqdn}}
     PAPERCLIP_TELEMETRY_DISABLED: "1"
+    # The one request Paperclip otherwise still makes to its makers: a
+    # news feed, fetched when someone signed in opens the dashboard.
+    PAPERCLIP_ANNOUNCEMENTS_ENABLED: "false"
     # Before it lets an agent run on Claude or Codex, Paperclip checks that
     # the agent's protocol package sits inside the server's own folder. In
     # this image it never does (the package is a link into the workspace's
