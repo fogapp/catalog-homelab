@@ -15,6 +15,11 @@ spec:
   secrets:
     - BETTER_AUTH_SECRET
     - PAPERCLIP_TOOL_ACTION_SIGNING_SECRET
+    # Left unset, Paperclip keeps this one in a file of its own and
+    # refuses to start unless the folder holding it is owned by the user
+    # it runs as, which a Drive on a share with fixed ownership can't
+    # offer. Given here, it never looks at the folder.
+    - PAPERCLIP_DECISION_SIGNING_SECRET
     - ANTHROPIC_API_KEY
     - OPENAI_API_KEY
   volumes:
@@ -65,7 +70,7 @@ spec:
         DB_USER: user
   backup:
     enabled: true
-  notes: 'First visit: create an account, then choose “Claim this instance” on the setup screen — do it right away, since whoever gets there first is the admin. Reach it over HTTPS at the hostname Fog serves it on: Paperclip answers only to that hostname, and its session cookie is secure-only. Agents need a model to think with: give an Anthropic or OpenAI key at install or later in Config → Secrets, or connect a provider from inside Paperclip. The agents'' command-line tools (Claude Code, Codex, Gemini CLI and others) are in the image and run inside this app''s container, so their work happens in the data volume, not on the rest of the server. The database lives in Fog''s Postgres; uploads, agent workspaces, and the key that encrypts stored secrets live in the data volume; both are in the app''s backups. Never change BETTER_AUTH_SECRET after setup — it signs everyone out — and change PAPERCLIP_TOOL_ACTION_SIGNING_SECRET only when no approvals are pending. Usage telemetry is turned off.'
+  notes: 'First visit: create an account, then choose “Claim this instance” on the setup screen — do it right away, since whoever gets there first is the admin. Reach it over HTTPS at the hostname Fog serves it on: Paperclip answers only to that hostname, and its session cookie is secure-only. Agents need a model to think with: give an Anthropic or OpenAI key at install or later in Config → Secrets, or connect a provider from inside Paperclip. The agents'' command-line tools (Claude Code, Codex, Gemini CLI and others) are in the image and run inside this app''s container, so their work happens in the data volume, not on the rest of the server. The database lives in Fog''s Postgres; uploads, agent workspaces, and the key that encrypts stored secrets live in the data volume; both are in the app''s backups. Never change BETTER_AUTH_SECRET after setup — it signs everyone out — and change PAPERCLIP_TOOL_ACTION_SIGNING_SECRET or PAPERCLIP_DECISION_SIGNING_SECRET only when no approvals or decisions are pending. Usage telemetry is turned off.'
 options:
   - key: anthropic_api_key
     label: Anthropic API key
@@ -87,6 +92,12 @@ options:
     label: PAPERCLIP_TOOL_ACTION_SIGNING_SECRET
     hint: Signs approval-gated tool actions; change it only when no approvals are pending.
     target: secret:PAPERCLIP_TOOL_ACTION_SIGNING_SECRET
+    required: true
+    generate: hex64
+  - key: PAPERCLIP_DECISION_SIGNING_SECRET
+    label: PAPERCLIP_DECISION_SIGNING_SECRET
+    hint: Signs the decisions agents ask you to make; change it only when none are pending.
+    target: secret:PAPERCLIP_DECISION_SIGNING_SECRET
     required: true
     generate: hex64
 projectUrl: https://github.com/paperclipai/paperclip
