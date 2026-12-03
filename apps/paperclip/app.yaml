@@ -12,6 +12,15 @@ spec:
     PAPERCLIP_DEPLOYMENT_MODE: authenticated
     PAPERCLIP_PUBLIC_URL: https://{{fqdn}}
     PAPERCLIP_TELEMETRY_DISABLED: "1"
+    # Before it lets an agent run on Claude or Codex, Paperclip checks that
+    # the agent's protocol package sits inside the server's own folder. In
+    # this image it never does (the package is a link into the workspace's
+    # shared store), so every such agent fails its environment test:
+    # paperclipai/paperclip#18557. Pointed at the provider pack the image
+    # also carries, the same check passes. Drop both once #20710 is in the
+    # image.
+    PAPERCLIP_ACPX_PROVIDER_PACKAGE_ROOT: /opt/paperclip-runner/provider-pack
+    PAPERCLIP_ACPX_PROVIDER_PACKAGE_MANIFEST: /opt/paperclip-runner/provider-pack/package.json
   secrets:
     - BETTER_AUTH_SECRET
     - PAPERCLIP_TOOL_ACTION_SIGNING_SECRET
